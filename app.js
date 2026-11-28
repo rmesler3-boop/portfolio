@@ -133,7 +133,7 @@ P.networth=async()=>{const [d,Pr,L]=await Promise.all([api('/api/holdings'),api(
  <div class="card"><h2>Net worth over time</h2>
  <div class="toolbar"><div class="seg">${ranges.map(r=>`<button class="${r==NW.range?'on':''}" data-nw-range="${r}">${r}</button>`).join('')}</div></div>
  <div id="nwchart"></div>
- <p class="notes">Investment values use current share counts applied to historical prices (contributions and trades are not modeled). Loan balances are modeled from the dates they are known — the car loan is included starting Oct 31, 2026. Daily closes are not dividend-adjusted. TSP values before the official price posts are estimates from proxy ETFs.</p></div>
+ <p class="notes">Investment values use current share counts applied to historical prices (contributions and trades are not modeled). Loan balances are modeled from the dates they are known — the Infiniti QX80 loan is included starting Oct 31, 2026. Daily closes are not dividend-adjusted. TSP values before the official price posts are estimates from proxy ETFs.</p></div>
  ${(L.loans||[]).map(l=>`<div class="card" style="margin-top:16px"><h2>${esc(l.name)}</h2>
  <div class="loan-pills">${l.balanceIsEstimate?'<span class="pill est">Estimated balance</span>':''}${l.aprIsImplied?'<span class="pill est">Implied APR</span>':''}</div>
  <div class="grid"><div class="card kpi"><div class="lbl">Balance owed</div><div class="big">${usd(l.balance)}</div><div class="small muted">Principal ${usd(l.principal)} + accrued ${usd(l.accruedInterest)}</div></div>
