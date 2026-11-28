@@ -14,7 +14,7 @@ async function dec(file,pw){const e=await (await fetch(file+'?t='+Date.now(),{ca
 let PWD=null;
 async function unlock(pw){const [l,h]=await Promise.all([dec('data.enc.json',pw),dec('hist.enc.json',pw)]);DB=l;DB.log=parseCSV(DB.logcsv);DB.prices.daily=h.daily;PWD=pw;}
 setInterval(async()=>{if(!PWD||document.hidden)return;try{const l=await dec('data.enc.json',PWD);const d=DB.prices.daily;DB=l;DB.log=parseCSV(DB.logcsv);DB.prices.daily=d;route()}catch(e){}},5*60e3);
-async function api(p){if(!DB){show(false);throw 'auth'}if(p.startsWith('/api/holdings'))return structuredClone(DB.holdings);if(p=='/api/prices')return DB.prices;if(p=='/api/log')return DB.log;if(p=='/api/lessons')return {md:DB.lessons};if(p=='/api/briefs')return DB.briefs;}
+async function api(p){if(!DB){show(false);throw 'auth'}if(p.startsWith('/api/holdings'))return structuredClone(DB.holdings);if(p=='/api/prices')return DB.prices;if(p=='/api/log')return DB.log;if(p=='/api/lessons')return {md:DB.lessons};if(p=='/api/briefs')return DB.briefs;if(p=='/api/loans')return DB.loans||{loans:[],totals:{balance:0}};}
 function show(a){$('#login').classList.toggle('hidden',a);$('#app').classList.toggle('hidden',!a)}
 $('#lf').onsubmit=async e=>{e.preventDefault();$('#lerr').textContent='Unlocking…';try{await unlock($('#pw').value);$('#pw').value='';$('#lerr').textContent='';show(true);route()}catch(x){$('#lerr').textContent='Wrong password'}};
 $('#logout').onclick=()=>{DB=null;PWD=null;KEY=null;$('#main').innerHTML='';show(false)};
@@ -37,11 +37,11 @@ const valNow=(P,a,h)=>{const c=curPrice(P,a,h);return h.shares!=null&&c?h.shares
 const fmtT=t=>t?new Date(t*1000).toLocaleString('en-US',{timeZone:'America/Denver',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' MT':'—';
 function asOfLine(P){const anyEst=Object.values(P.tsp||{}).some(t=>t.estimated),off=Object.values(P.tsp||{})[0]?.officialDate;
  return `<p class="muted small">Prices as of <b>${fmtT(P.asOf)}</b> · TSP official through ${esc(off||'—')}${anyEst?' · <span class="pill est">TSP today = estimated</span>':''}</p>`}
-P.overview=async()=>{const [d,Pr]=await Promise.all([api('/api/holdings'),api('/api/prices')]);const tot=a=>a.holdings.reduce((s,h)=>s+valNow(Pr,a,h),0),all=d.accounts.reduce((s,a)=>s+tot(a),0);
+P.overview=async()=>{const [d,Pr,L]=await Promise.all([api('/api/holdings'),api('/api/prices'),api('/api/loans').catch(()=>null)]);const tot=a=>a.holdings.reduce((s,h)=>s+valNow(Pr,a,h),0),all=d.accounts.reduce((s,a)=>s+tot(a),0);
  const day=a=>a.holdings.reduce((s,h)=>{const k=pkey(a,h),ser=dailyWithToday(Pr,a,h);if(ser.length<2||h.shares==null)return s;return s+h.shares*(ser.at(-1)[1]-ser.at(-2)[1])},0);
  const cls={};d.accounts.forEach(a=>a.holdings.forEach(h=>cls[h.class]=(cls[h.class]||0)+valNow(Pr,a,h)));const ce=Object.entries(cls).sort((a,b)=>b[1]-a[1]);
  const dAll=d.accounts.reduce((s,a)=>s+day(a),0),chg=v=>`<span class="${v>=0?'up':'dn'}">${v>=0?'+':''}${usd(v)}</span>`;
- return `<h1>Overview</h1>${asOfLine(Pr)}<div class="grid"><div class="card kpi"><div class="lbl">Total invested</div><div class="big">${usd(all)}</div><div class="small">${chg(dAll)} latest day</div></div>
+ return `<h1>Overview</h1>${asOfLine(Pr)}<div class="grid">${L?`<div class="card kpi"><div class="lbl">Net worth</div><div class="big">${usd(all-L.totals.balance)}</div><div class="small">Assets ${usd(all)} − loans ${usd(L.totals.balance)} · <a href="#networth">Details</a></div></div>`:""}<div class="card kpi"><div class="lbl">Total invested</div><div class="big">${usd(all)}</div><div class="small">${chg(dAll)} latest day</div></div>
  ${d.accounts.map(a=>`<div class="card kpi"><div class="lbl">${esc(a.name)}</div><div class="big">${usd(tot(a))}</div><div class="small">${chg(day(a))} latest day · <span class="muted">${pc(tot(a)/all)} of total</span></div></div>`).join('')}</div>
  <div class="card" style="margin-bottom:16px"><h2>Holdings now</h2><table><tr><th>Account</th><th>Holding</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Value</th></tr>
  ${d.accounts.map(a=>a.holdings.map(h=>{const c=curPrice(Pr,a,h);return `<tr><td class="muted">${esc(a.name)}</td><td><b>${esc(h.ticker)}</b> <span class="muted small">${esc(h.name)}</span></td><td class="n">${h.shares!=null?h.shares.toLocaleString('en-US',{maximumFractionDigits:4}):'—'}${h.sharesEstimated?' <span class="pill est" title="Estimated from balance">est</span>':''}</td><td class="n">${c?'$'+c.p.toFixed(c.p<50?4:2):'—'}${c?.est?' <span class="pill est" title="Estimated from proxy since last official TSP price">est</span>':''}</td><td class="n">${usd(valNow(Pr,a,h))}</td></tr>`}).join('')).join('')}</table></div>
@@ -79,26 +79,80 @@ function drawPerf(){const x=window._perf;if(!x||!$('#pchart'))return;const {d,Pr
  else{const [i,j]=PERF.sel.slice(1).split('.').map(Number);const a=d.accounts[i],h=a.holdings[j];parts.push({s:holdingSeries(Pr,a,h,R),sh:PERF.mode=='$'?(h.shares??0):1})}
  const s=combine(parts);$('#pchart').innerHTML=lineChart(s,PERF.mode,R=='1D');
  $('#ptable').innerHTML='<table><tr><th>Holding</th>'+['1D','1W','1M','3M','YTD','1Y','Max'].map(r=>`<th class="n">${r}</th>`).join('')+'</tr>'+d.accounts.flatMap(a=>a.holdings.map(h=>'<tr><td><b>'+esc(h.ticker)+'</b> <span class="muted small">'+esc(a.name)+'</span></td>'+['1D','1W','1M','3M','YTD','1Y','Max'].map(r=>{const q=holdingSeries(Pr,a,h,r);if(q.length<2)return '<td class="n muted">—</td>';const v=q.at(-1)[1]/q[0][1]-1;return `<td class="n ${v>=0?'up':'dn'}">${v>=0?'+':''}${(v*100).toFixed(2)}%</td>`}).join('')+'</tr>')).join('')+'</table>'}
-function lineChart(s,mode,intra){if(s.length<2)return '<p class="muted">Not enough data for this range.</p>';if(s.length>500){const k=Math.ceil(s.length/500);s=s.filter((_,i)=>i%k==0||i==s.length-1)}
+function lineChart(s,mode,intra,id,opts){opts=opts||{};id=id||'lc';if(s.length<2)return '<p class="muted">Not enough data for this range.</p>';if(s.length>500){const k=Math.ceil(s.length/500);s=s.filter((_,i)=>i%k==0||i==s.length-1)}
  const base=s[0][1],vals=s.map(p=>mode=='%'?(p[1]/base-1)*100:p[1]),W=900,H=300,pl=70,pr=12,pt=14,pb=28,mn=Math.min(...vals),mx=Math.max(...vals),sp=(mx-mn)||1,t0=s[0][0],t1=s.at(-1)[0];
- const X=t=>pl+(t-t0)/((t1-t0)||1)*(W-pl-pr),Y=v=>pt+(mx-v)/sp*(H-pt-pb),up=vals.at(-1)>=vals[0],col=up?'var(--up)':'var(--dn)';
+ const X=t=>pl+(t-t0)/((t1-t0)||1)*(W-pl-pr),Y=v=>pt+(mx-v)/sp*(H-pt-pb),up=vals.at(-1)>=vals[0],col=opts.color||(up?'var(--up)':'var(--dn)');
  const fmtV=v=>mode=='%'?(v>=0?'+':'')+v.toFixed(2)+'%':(Math.abs(v)>=1e4?'$'+(v/1e3).toFixed(1)+'k':usd(v));
  const fd=t=>new Date(t).toLocaleString('en-US',intra?{timeZone:'America/Denver',hour:'numeric',minute:'2-digit'}:{month:'short',day:'numeric',year:'2-digit',timeZone:'UTC'});
  const path=s.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(vals[i]).toFixed(1)).join('');let g='';for(let i=0;i<=4;i++){const v=mn+sp*i/4;g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end">${fmtV(v)}</text>`}
- const chg=vals.at(-1)-vals[0],pct=(s.at(-1)[1]/base-1)*100;window._lc={s,vals,X,Y,fmtV,fd};
- return `<div class="perfhead"><span class="big">${mode=='%'?fmtV(vals.at(-1)):usd(vals.at(-1))}</span> <span class="${up?'up':'dn'}">${mode=='$'?(chg>=0?'+':'')+usd(chg)+' · ':''}${pct>=0?'+':''}${pct.toFixed(2)}%</span></div>
- <svg id="lc" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><defs><linearGradient id="gf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${up?'#3fb950':'#f85149'}" stop-opacity=".25"/><stop offset="1" stop-color="${up?'#3fb950':'#f85149'}" stop-opacity="0"/></linearGradient></defs>${g}
- <path d="${path}L${X(t1)} ${H-pb}L${X(t0)} ${H-pb}Z" fill="url(#gf)"/><path d="${path}" fill="none" stroke="${col}" stroke-width="2"/><text x="${pl}" y="${H-8}">${fd(t0)}</text><text x="${W-pr}" y="${H-8}" text-anchor="end">${fd(t1)}</text>
- <line id="hl" y1="${pt}" y2="${H-pb}" stroke="var(--mu)" stroke-dasharray="3" visibility="hidden"/><circle id="hc" r="4" fill="${col}" visibility="hidden"/><text id="ht" y="${pt+10}" visibility="hidden" style="fill:var(--tx);font-size:12px"></text></svg>`}
-document.addEventListener('mousemove',e=>{const svg=e.target.closest&&e.target.closest('#lc');const L=window._lc;if(!svg||!L)return;const r=svg.getBoundingClientRect(),vx=(e.clientX-r.left)/r.width*900;
+ const chg=vals.at(-1)-vals[0],pct=(s.at(-1)[1]/base-1)*100;window._lcs=window._lcs||{};window._lcs[id]={s,vals,X,Y,fmtV,fd};window._lc=window._lcs[id];
+ const gid='gf-'+id, head=opts.head===false?'':`<div class="perfhead"><span class="big">${mode=='%'?fmtV(vals.at(-1)):usd(vals.at(-1))}</span> <span class="${up?'up':'dn'}">${mode=='$'?(chg>=0?'+':'')+usd(chg)+' · ':''}${pct>=0?'+':''}${pct.toFixed(2)}%</span></div>`;
+ return `${head}<svg id="${id}" class="lc" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto"><defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${up?'#3fb950':'#f85149'}" stop-opacity=".25"/><stop offset="1" stop-color="${up?'#3fb950':'#f85149'}" stop-opacity="0"/></linearGradient></defs>${g}
+ <path d="${path}L${X(t1)} ${H-pb}L${X(t0)} ${H-pb}Z" fill="url(#${gid})"/><path d="${path}" fill="none" stroke="${col}" stroke-width="2"/><text x="${pl}" y="${H-8}">${fd(t0)}</text><text x="${W-pr}" y="${H-8}" text-anchor="end">${fd(t1)}</text>
+ <line class="hl" y1="${pt}" y2="${H-pb}" stroke="var(--mu)" stroke-dasharray="3" visibility="hidden"/><circle class="hc" r="4" fill="${col}" visibility="hidden"/><text class="ht" y="${pt+10}" visibility="hidden" style="fill:var(--tx);font-size:12px"></text></svg>`}
+document.addEventListener('mousemove',e=>{const svg=e.target.closest&&e.target.closest('svg.lc');const L=svg&&window._lcs&&window._lcs[svg.id];if(!svg||!L)return;const r=svg.getBoundingClientRect(),vx=(e.clientX-r.left)/r.width*900;
  let i=0,b=1e9;L.s.forEach((p,k)=>{const dd=Math.abs(L.X(p[0])-vx);if(dd<b){b=dd;i=k}});const x=L.X(L.s[i][0]),y=L.Y(L.vals[i]);
- const hl=svg.querySelector('#hl'),hc=svg.querySelector('#hc'),ht=svg.querySelector('#ht');[hl,hc,ht].forEach(n=>n.setAttribute('visibility','visible'));hl.setAttribute('x1',x);hl.setAttribute('x2',x);hc.setAttribute('cx',x);hc.setAttribute('cy',y);
- ht.setAttribute('x',Math.min(x+8,760));ht.textContent=L.fd(L.s[i][0])+'  '+L.fmtV(L.vals[i])});
+ const hl=svg.querySelector('.hl'),hc=svg.querySelector('.hc'),ht=svg.querySelector('.ht');[hl,hc,ht].forEach(n=>n&&n.setAttribute('visibility','visible'));if(hl){hl.setAttribute('x1',x);hl.setAttribute('x2',x)}if(hc){hc.setAttribute('cx',x);hc.setAttribute('cy',y)}
+ if(ht){ht.setAttribute('x',Math.min(x+8,760));ht.textContent=L.hover?L.hover(i):L.fd(L.s[i][0])+'  '+L.fmtV(L.vals[i])}});
 document.addEventListener('change',e=>{if(e.target.id=='psel'){PERF.sel=e.target.value;drawPerf()}});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-range],[data-mode]');if(!b)return;if(b.dataset.range)PERF.range=b.dataset.range;if(b.dataset.mode)PERF.mode=b.dataset.mode;
  document.querySelectorAll('[data-range]').forEach(x=>x.classList.toggle('on',x.dataset.range==PERF.range));document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x.dataset.mode==PERF.mode));drawPerf()});
 document.addEventListener('click',async e=>{if(e.target.id!='save')return;const d=window._h;document.querySelectorAll('input[data-a]').forEach(i=>{const a=d.accounts[i.dataset.a];if(i.dataset.f)a.asOf=i.value;else if(i.dataset.s){const h=a.holdings[i.dataset.h],v=i.value===''?null:+i.value;if(v!==h.shares){h.shares=v;h.sharesEstimated=false}}else a.holdings[i.dataset.h].value=+i.value});
  const r=await api('/api/holdings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});$('#sv').textContent=r.ok?'✓ Saved':'Error: '+r.error});
+
+const fmtD=d=>d?new Date(d+'T20:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):'—';
+let NW={range:'1Y'};
+function loanAt(loan,t){const s=loan.series||[];if(!s.length)return 0;const t0=dms(s[0][0]);if(t<t0)return 0;let last=s[0][1];for(const p of s){const tt=dms(p[0]);if(tt>t)break;last=p[1]}return last}
+function multiLineChart(items,id){id=id||'lc-multi';const filled=items.map(it=>{const s=it.s.filter(p=>p&&p[1]!=null);return{...it,s}});
+ const ts=[...new Set(filled.flatMap(it=>it.s.map(p=>p[0])))].sort((a,b)=>a-b);if(ts.length<2)return '<p class="muted">Not enough data for this range.</p>';
+ const aligned=filled.map(it=>{const m=new Map(it.s);let last=it.fill==null?null:it.fill;return ts.map(t=>{if(m.has(t))last=m.get(t);return last})});
+ // start where the first series has a value
+ let start=0;while(start<ts.length&&aligned[0][start]==null)start++;const T=ts.slice(start),A=aligned.map(a=>a.slice(start));
+ if(T.length<2)return '<p class="muted">Not enough data for this range.</p>';
+ let sT=T,sA=A;if(sT.length>500){const k=Math.ceil(sT.length/500),keep=sT.map((_,i)=>i%k==0||i==sT.length-1);sT=sT.filter((_,i)=>keep[i]);sA=sA.map(a=>a.filter((_,i)=>keep[i]))}
+ const all=sA.flat().filter(v=>v!=null),W=900,H=300,pl=70,pr=12,pt=14,pb=28,mn=Math.min(...all),mx=Math.max(...all),sp=(mx-mn)||1,t0=sT[0],t1=sT.at(-1);
+ const X=t=>pl+(t-t0)/((t1-t0)||1)*(W-pl-pr),Y=v=>pt+(mx-v)/sp*(H-pt-pb);
+ const fmtV=v=>Math.abs(v)>=1e4?'$'+(v/1e3).toFixed(1)+'k':usd(v);
+ const fd=t=>new Date(t).toLocaleString('en-US',{month:'short',day:'numeric',year:'2-digit',timeZone:'UTC'});
+ let g='';for(let i=0;i<=4;i++){const v=mn+sp*i/4;g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end">${fmtV(v)}</text>`}
+ const paths=sA.map((vals,k)=>{const pts=sT.map((t,i)=>vals[i]==null?null:[X(t).toFixed(1),Y(vals[i]).toFixed(1)]).filter(Boolean);return `<path d="${pts.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join('')}" fill="none" stroke="${filled[k].c}" stroke-width="${k?1.75:2.4}"/>`}).join('');
+ const main=filled[0],mv=sA[0],chg=mv.at(-1)-mv[0],up=chg>=0;
+ window._lcs=window._lcs||{};window._lcs[id]={s:sT.map((t,i)=>[t,mv[i]]),vals:mv,X,Y,fmtV,fd,hover:i=>fd(sT[i])+'  '+filled.map((it,k)=>it.l+': '+fmtV(sA[k][i])).join(' · ')};
+ return `<div class="perfhead"><span class="big">${usd(mv.at(-1))}</span> <span class="${up?'up':'dn'}">${chg>=0?'+':''}${usd(chg)} · ${chg>=0?'+':''}${((mv.at(-1)/mv[0]-1)*100).toFixed(2)}%</span></div>
+ <div class="leg" style="display:flex;gap:16px;margin:6px 0 8px">${filled.map(it=>`<div><span class="sw" style="background:${it.c}"></span>${esc(it.l)}</div>`).join('')}</div>
+ <svg id="${id}" class="lc" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}${paths}
+ <text x="${pl}" y="${H-8}">${fd(t0)}</text><text x="${W-pr}" y="${H-8}" text-anchor="end">${fd(t1)}</text>
+ <line class="hl" y1="${pt}" y2="${H-pb}" stroke="var(--mu)" stroke-dasharray="3" visibility="hidden"/><circle class="hc" r="4" fill="${main.c}" visibility="hidden"/><text class="ht" y="${pt+10}" visibility="hidden" style="fill:var(--tx);font-size:12px"></text></svg>`}
+P.networth=async()=>{const [d,Pr,L]=await Promise.all([api('/api/holdings'),api('/api/prices'),api('/api/loans')]);window._nw={d,Pr,L};
+ const tot=a=>a.holdings.reduce((s,h)=>s+valNow(Pr,a,h),0),assets=d.accounts.reduce((s,a)=>s+tot(a),0),loans=L.totals.balance,nw=assets-loans;
+ const ranges=['1W','1M','3M','YTD','1Y','Max'];
+ return `<h1>Net worth</h1>${asOfLine(Pr)}
+ <div class="grid"><div class="card kpi"><div class="lbl">Net worth</div><div class="big">${usd(nw)}</div><div class="small">Assets ${usd(assets)} − loans ${usd(loans)}</div></div>
+ ${d.accounts.map(a=>`<div class="card kpi"><div class="lbl">${esc(a.name)}</div><div class="big">${usd(tot(a))}</div><div class="small muted">${pc(tot(a)/assets)} of assets</div></div>`).join('')}
+ <div class="card kpi"><div class="lbl">Loans</div><div class="big">${usd(loans)}</div><div class="small muted">${(L.loans||[]).map(l=>esc(l.name)+' '+usd(l.balance)).join(' · ')}</div></div></div>
+ <div class="card"><h2>Net worth over time</h2>
+ <div class="toolbar"><div class="seg">${ranges.map(r=>`<button class="${r==NW.range?'on':''}" data-nw-range="${r}">${r}</button>`).join('')}</div></div>
+ <div id="nwchart"></div>
+ <p class="notes">Investment values use current share counts applied to historical prices (contributions and trades are not modeled). Loan balances are modeled from the dates they are known — the car loan is included starting Oct 31, 2026. Daily closes are not dividend-adjusted. TSP values before the official price posts are estimates from proxy ETFs.</p></div>
+ ${(L.loans||[]).map(l=>`<div class="card" style="margin-top:16px"><h2>${esc(l.name)}</h2>
+ <div class="loan-pills">${l.balanceIsEstimate?'<span class="pill est">Estimated balance</span>':''}${l.aprIsImplied?'<span class="pill est">Implied APR</span>':''}</div>
+ <div class="grid"><div class="card kpi"><div class="lbl">Balance owed</div><div class="big">${usd(l.balance)}</div><div class="small muted">Principal ${usd(l.principal)} + accrued ${usd(l.accruedInterest)}</div></div>
+ <div class="card kpi"><div class="lbl">Payoff date</div><div class="big" style="font-size:22px">${esc(fmtD(l.payoffDate))}</div><div class="small muted">${l.paymentsLeft} payment${l.paymentsLeft==1?'':'s'} left</div></div>
+ <div class="card kpi"><div class="lbl">APR</div><div class="big" style="font-size:22px">${l.aprPct.toFixed(3)}%</div><div class="small muted">${l.aprIsImplied?'Implied from payment and remaining term':'Given rate'} · ${usd(l.payment)} / month</div></div></div>
+ <table><tr><th>Next payment</th><th class="n">Interest paid so far</th><th class="n">Interest remaining</th><th class="n">Original (modeled)</th></tr>
+ <tr><td>${l.nextPaymentDate?esc(fmtD(l.nextPaymentDate))+' · '+usd(l.nextPaymentAmount):'—'} ${l.paymentDay?'<span class="muted small">(due the '+l.paymentDay+('th,st,nd,rd'.split(',')[(l.paymentDay%10==1&&l.paymentDay!=11)?1:(l.paymentDay%10==2&&l.paymentDay!=12)?2:(l.paymentDay%10==3&&l.paymentDay!=13)?3:0])+')</span>':''}</td>
+ <td class="n">${usd(l.interestPaid)}<div class="muted small">from ${esc(fmtD(l.interestPaidFrom))}</div></td>
+ <td class="n">${usd(l.interestRemaining)}</td>
+ <td class="n">${l.originalPrincipal!=null?usd(l.originalPrincipal)+'<div class="muted small">as of '+esc(fmtD(l.openingDate))+'</div>':'—'}</td></tr></table>
+ <h2 style="margin-top:18px">Balance and payoff</h2><div id="pay-${esc(l.id)}"></div>
+ <div class="notes">${(l.notes||[]).map(n=>esc(n)).join(' ')}</div></div>`).join('')}`};
+function drawNetWorth(){const x=window._nw;if(!x||!$('#nwchart'))return;const {d,Pr,L}=x,R=NW.range;
+ const parts=[];d.accounts.forEach(a=>a.holdings.forEach(h=>parts.push({s:holdingSeries(Pr,a,h,R),sh:h.shares??0})));
+ const assets=combine(parts);if(assets.length<2){$('#nwchart').innerHTML='<p class="muted">Not enough price history for this range.</p>';return}
+ const loans=assets.map(([t])=>[t,(L.loans||[]).reduce((s,l)=>s+loanAt(l,t),0)]),net=assets.map((p,i)=>[p[0],p[1]-loans[i][1]]);
+ $('#nwchart').innerHTML=multiLineChart([{l:'Net worth',s:net,c:C[0]},{l:'Assets',s:assets,c:C[1]},{l:'Loans',s:loans,c:'#8b949e',fill:0}],'lc-nw');
+ (L.loans||[]).forEach(l=>{const el=$('#pay-'+l.id);if(!el)return;const s=(l.series||[]).map(p=>[dms(p[0]),p[1]]);el.innerHTML=lineChart(s,'$',false,'lc-pay-'+l.id,{head:false,color:'#f85149'})});}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-nw-range]');if(!b)return;NW.range=b.dataset.nwRange;document.querySelectorAll('[data-nw-range]').forEach(x=>x.classList.toggle('on',x.dataset.nwRange==NW.range));drawNetWorth()});
 const num=s=>{const v=parseFloat(String(s).replace(/[^\d.+-]/g,''));return isFinite(v)?v:null};
 P.scorecard=async()=>{const log=await api('/api/log'),sc=log.filter(r=>r.direction_correct&&num(r.actual_pct)!==null);
  const hits=sc.filter(r=>r.direction_correct.toLowerCase().startsWith('y')).length,by={};sc.forEach(r=>{(by[r.instrument]=by[r.instrument]||[]).push(r)});
@@ -119,5 +173,5 @@ function chart(rows){if(!rows.length)return '<p class="muted">No scored predicti
  return `<div style="overflow-x:auto"><svg width="${W}" height="${H}">${s}</svg></div><div class="leg" style="display:flex;gap:16px"><div><span class="sw" style="background:${C[0]}"></span>Predicted</div><div><span class="sw" style="background:${C[1]}"></span>Actual</div></div>`}
 P.briefs=async()=>{const b=await api('/api/briefs');return `<h1>Daily briefs</h1><p class="muted">From /workspace/market-predictions/briefs/</p>`+(b.length?b.map((x,i)=>`<details class="card brief" ${i?'':'open'}><summary>${esc(x.name)}</summary><div class="md">${md(x.md)}</div></details>`).join(''):'<div class="card muted">No briefs saved yet.</div>')};
 P.lessons=async()=>{const l=await api('/api/lessons');return `<h1>Lessons learned</h1><p class="muted">How the scorecard is refining predictions</p><div class="card md">${l.md?md(l.md):'<p class="muted">No lessons yet.</p>'}</div>`};
-async function route(){const p=(location.hash.slice(1)||'overview');document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p==p));try{$('#main').innerHTML=await (P[p]||P.overview)();if(p=='performance')drawPerf()}catch(e){console.error(e)}}
+async function route(){const p=(location.hash.slice(1)||'overview');document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p==p));try{$('#main').innerHTML=await (P[p]||P.overview)();if(p=='performance')drawPerf();if(p=='networth')drawNetWorth()}catch(e){console.error(e)}}
 window.onhashchange=route;show(false);
